@@ -166,7 +166,17 @@ function blobToBase64(blob: Blob): Promise<string> {
         id="feedback-control"
         :class="inline ? '' : 'fixed bottom-4 right-4 z-9999'"
     >
-        <UPopover>
+        <!-- The button sits at the bottom of the window, so the form opens
+             upwards and never gets more room than the window has left:
+             the fields scroll between a fixed title and a fixed send
+             button, so both stay in reach on a phone or a low laptop. -->
+        <UPopover
+            :content="{ side: 'top', align: 'end' }"
+            :ui="{
+                content:
+                    'flex max-h-(--reka-popover-content-available-height) w-[min(24rem,var(--reka-popover-content-available-width))] flex-col',
+            }"
+        >
             <template #default="{ open }">
                 <UButton
                     color="secondary"
@@ -178,15 +188,20 @@ function blobToBase64(blob: Blob): Promise<string> {
             </template>
 
             <template #content="{ close }">
-                <div class="p-2">
+                <div class="flex min-h-0 flex-col">
                     <!-- Feedback Header -->
-                    <div class="relative mb-2">
+                    <div
+                        class="flex items-center justify-between gap-2 px-4 pt-3 pb-2"
+                    >
+                        <h3 v-if="!isSubmitted" class="text-lg font-bold">
+                            {{ t("feedback.title") }}
+                        </h3>
+                        <span v-else />
                         <UButton
                             icon="i-lucide-x"
                             color="neutral"
                             variant="ghost"
                             size="sm"
-                            class="absolute -top-2 -right-2"
                             :aria-label="t('feedback.close')"
                             @click="
                                 resetForm();
@@ -195,13 +210,10 @@ function blobToBase64(blob: Blob): Promise<string> {
                         />
                     </div>
                     <!-- Feedback Content -->
+                    <template v-if="!isSubmitted">
                     <div
-                        v-if="!isSubmitted"
-                        class="flex flex-col gap-5 w-[360px]"
+                        class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-3"
                     >
-                        <h3 class="text-lg font-bold">
-                            {{ t("feedback.title") }}
-                        </h3>
 
                         <div class="flex flex-col gap-3">
                             <p
@@ -281,11 +293,21 @@ function blobToBase64(blob: Blob): Promise<string> {
                                 class="text-sm font-medium text-gray-500 dark:text-gray-400"
                                 >{{ t("feedback.attachments_label") }}</label
                             >
+                            <!-- Attachments leave the app for a GitHub
+                                 issue, so the drop field itself says what
+                                 must not go into it. -->
                             <UFileUpload
                                 v-model="attachments"
                                 multiple
                                 layout="list"
-                                class="min-h-48"
+                                class="min-h-28 [@media(min-height:800px)]:min-h-48"
+                                icon="i-lucide-triangle-alert"
+                                :label="t('feedback.sensitive_title')"
+                                :description="t('feedback.sensitive_message')"
+                                :ui="{
+                                    avatar: 'bg-warning/15 *:text-warning',
+                                    label: 'text-warning',
+                                }"
                             />
                             <small
                                 class="text-[0.65rem] text-gray-500 dark:text-gray-400 inline-block mt-1"
@@ -298,6 +320,11 @@ function blobToBase64(blob: Blob): Promise<string> {
                             >
                         </div>
 
+                    </div>
+
+                    <!-- The error stands by the send button, where the eye
+                         is after a click, not up in the scrolled fields. -->
+                    <div class="flex flex-col gap-3 border-t border-default px-4 py-3">
                         <motion.div
                             v-if="errorMessage"
                             :initial="{ opacity: 0, x: -10 }"
@@ -311,7 +338,6 @@ function blobToBase64(blob: Blob): Promise<string> {
                                 :title="errorMessage"
                             />
                         </motion.div>
-
                         <motion.button
                             @click="submitFeedback"
                             :disabled="isSubmitting"
@@ -333,6 +359,7 @@ function blobToBase64(blob: Blob): Promise<string> {
                             </UButton>
                         </motion.button>
                     </div>
+                    </template>
 
                     <motion.div
                         v-else
