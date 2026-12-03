@@ -2,6 +2,8 @@
     "feedback": {
         "button": "Feedback",
         "title": "Teile deine Gedanken",
+        "sensitive_title": "Achtung: Keine sensiblen Daten anhängen",
+        "sensitive_message": "Keine Personendaten, vertraulichen Dokumente oder Screenshots davon.",
         "rating_label": "Wie würdest du deine Erfahrung bewerten?",
         "ratings": {
             "poor": "Schlecht",

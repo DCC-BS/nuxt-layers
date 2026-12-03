@@ -2,6 +2,8 @@
     "feedback": {
         "button": "Feedback",
         "title": "Share your thoughts",
+        "sensitive_title": "Caution: no sensitive data",
+        "sensitive_message": "No personal data, confidential documents or screenshots of them.",
         "rating_label": "How would you rate your experience?",
         "ratings": {
             "poor": "Poor",

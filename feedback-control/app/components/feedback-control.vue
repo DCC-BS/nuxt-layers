@@ -281,11 +281,21 @@ function blobToBase64(blob: Blob): Promise<string> {
                                 class="text-sm font-medium text-gray-500 dark:text-gray-400"
                                 >{{ t("feedback.attachments_label") }}</label
                             >
+                            <!-- Attachments leave the app for a GitHub
+                                 issue, so the drop field itself says what
+                                 must not go into it. -->
                             <UFileUpload
                                 v-model="attachments"
                                 multiple
                                 layout="list"
                                 class="min-h-48"
+                                icon="i-lucide-triangle-alert"
+                                :label="t('feedback.sensitive_title')"
+                                :description="t('feedback.sensitive_message')"
+                                :ui="{
+                                    avatar: 'bg-warning/15 *:text-warning',
+                                    label: 'text-warning',
+                                }"
                             />
                             <small
                                 class="text-[0.65rem] text-gray-500 dark:text-gray-400 inline-block mt-1"
