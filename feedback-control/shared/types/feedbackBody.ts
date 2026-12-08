@@ -6,7 +6,7 @@ export const attachmentSchema = z.object({
 });
 
 export const bodySchema = z.object({
-    message: z.string(),
+    message: z.string().trim().min(1),
     rating: z.string(),
     email: z.email(),
     attachments: z.array(attachmentSchema).default([]),
