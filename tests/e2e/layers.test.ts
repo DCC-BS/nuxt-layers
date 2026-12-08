@@ -210,10 +210,16 @@ describe("feedback-control", () => {
         for (const message of ["", "   "]) {
             const res = await fetch("/api/feedback", {
                 method: "POST",
-                body: JSON.stringify({ message, email: "user@example.com" }),
+                body: JSON.stringify({
+                    message,
+                    rating: "good",
+                    email: "user@example.com",
+                }),
                 headers: { "Content-Type": "application/json" },
             });
             expect(res.ok).toBe(false);
+            // 400: rejected by validation, not by a failed GitHub call.
+            expect(res.status).toBe(400);
         }
     });
 });

@@ -14,7 +14,15 @@ type GhFileUploadResponse = {
 
 export default defineEventHandler(async (event) => {
     const body = await readBody(event);
-    const { message, rating, email, attachments } = bodySchema.parse(body);
+    const parsed = bodySchema.safeParse(body);
+    if (!parsed.success) {
+        throw createError({
+            statusCode: 400,
+            statusMessage: "Invalid feedback",
+            message: "The feedback body is invalid.",
+        });
+    }
+    const { message, rating, email, attachments } = parsed.data;
 
     const config = useRuntimeConfig().feedback;
 
