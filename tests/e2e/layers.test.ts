@@ -205,4 +205,15 @@ describe("feedback-control", () => {
         });
         expect(res.ok).toBe(false);
     });
+
+    it("rejects feedback without any text", async () => {
+        for (const message of ["", "   "]) {
+            const res = await fetch("/api/feedback", {
+                method: "POST",
+                body: JSON.stringify({ message, email: "user@example.com" }),
+                headers: { "Content-Type": "application/json" },
+            });
+            expect(res.ok).toBe(false);
+        }
+    });
 });
