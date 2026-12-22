@@ -29,14 +29,18 @@ Three files in the app.
 // server/api/integration/mcp.ts
 export default defineMcpEndpoint({
     enabled: (event) => Boolean(integrationSettings(event).apiKey),
-    authenticate: (event) => requireApiKey(event, integrationSettings(event).apiKey),
-    createServer: (event) => createIntegrationServer({ appUrl: appUrlOf(event) }),
+    authenticate: (event) =>
+        requireApiKey(event, integrationSettings(event).apiKey),
+    createServer: (event) =>
+        createIntegrationServer({ appUrl: appUrlOf(event) }),
 });
 ```
 
 ```ts
 // server/utils/integration/server.ts
-export function createIntegrationServer(context: { appUrl: string }): McpServer {
+export function createIntegrationServer(context: {
+    appUrl: string;
+}): McpServer {
     const server = new McpServer({ name: "my-app", version: "1.0.0" });
 
     const resourceUri = registerResultCard(server, {
@@ -63,7 +67,10 @@ export function createIntegrationServer(context: { appUrl: string }): McpServer 
         },
         async (args, extra) => {
             try {
-                return toolResult({ result: await run(args.text), app_url: context.appUrl });
+                return toolResult({
+                    result: await run(args.text),
+                    app_url: context.appUrl,
+                });
             } catch {
                 return toolError("Die App ist gerade nicht erreichbar.");
             }
@@ -77,9 +84,9 @@ The third file is the app's own page that reads the link the card opens (`?text=
 
 ## Who is calling
 
-| Mode | Use when | Endpoint code | Settings |
-|---|---|---|---|
-| API key | the app needs no user identity | `requireApiKey(event, key)` | `NUXT_INTEGRATION_API_KEY` |
+| Mode          | Use when                                | Endpoint code                                                                                                                                    | Settings                                                                       |
+| ------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| API key       | the app needs no user identity          | `requireApiKey(event, key)`                                                                                                                      | `NUXT_INTEGRATION_API_KEY`                                                     |
 | User identity | the backend must see the signed-in user | `requireEntraToken(event, { clientId, tenantId })`, then `exchangeOnBehalfOf(extra.authInfo.token, oboConfigOf(event, "Meine App"))` in the tool | `NUXT_INTEGRATION_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT_ID`, `_API_CLIENT_ID` |
 
 `requireEntraToken` reads the token's claims without checking the signature, only to answer 401 with a readable reason
@@ -92,24 +99,24 @@ An endpoint answers 404 while `enabled` is false, 401 without a valid caller, 40
 
 `runtimeConfig.integration`, each key settable as `NUXT_INTEGRATION_<KEY>`:
 
-| Key | Meaning |
-|---|---|
-| `appUrl` | public URL of the app for the card's open button; empty uses the request's origin |
-| `apiKey` | shared secret of the API key mode |
-| `clientId`, `clientSecret`, `tenantId` | Entra registration of this frontend (user identity mode) |
-| `apiClientId`, `apiScope` | registration and scope of the backend (`user_impersonation` by default) |
-| `authority` | token service base URL; only tests change it |
+| Key                                    | Meaning                                                                           |
+| -------------------------------------- | --------------------------------------------------------------------------------- |
+| `appUrl`                               | public URL of the app for the card's open button; empty uses the request's origin |
+| `apiKey`                               | shared secret of the API key mode                                                 |
+| `clientId`, `clientSecret`, `tenantId` | Entra registration of this frontend (user identity mode)                          |
+| `apiClientId`, `apiScope`              | registration and scope of the backend (`user_impersonation` by default)           |
+| `authority`                            | token service base URL; only tests change it                                      |
 
 ## Auto-imported (server)
 
-| Name | What |
-|---|---|
-| `defineMcpEndpoint`, `requireApiKey`, `requireEntraToken` | the endpoint and the two ways to identify the caller |
-| `registerResultCard`, `buildResultCard`, `MCP_APP_MIME_TYPE` | the card resource; `ResultCardOptions` lists its settings |
-| `toolResult`, `toolError` | tool results; the text block repeats the structured content so Open WebUI shows the model one copy |
-| `exchangeOnBehalfOf`, `OboError`, `oboConfigOf` | Entra on-behalf-of exchange |
-| `integrationSettings`, `appUrlOf` | runtime config and the app URL |
-| `bearerOf`, `hasValidBearer`, `tokenMismatch`, `tokenFingerprint` | token helpers |
+| Name                                                              | What                                                                                               |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `defineMcpEndpoint`, `requireApiKey`, `requireEntraToken`         | the endpoint and the two ways to identify the caller                                               |
+| `registerResultCard`, `buildResultCard`, `MCP_APP_MIME_TYPE`      | the card resource; `ResultCardOptions` lists its settings                                          |
+| `toolResult`, `toolError`                                         | tool results; the text block repeats the structured content so Open WebUI shows the model one copy |
+| `exchangeOnBehalfOf`, `OboError`, `oboConfigOf`                   | Entra on-behalf-of exchange                                                                        |
+| `integrationSettings`, `appUrlOf`                                 | runtime config and the app URL                                                                     |
+| `bearerOf`, `hasValidBearer`, `tokenMismatch`, `tokenFingerprint` | token helpers                                                                                      |
 
 ## The card
 
