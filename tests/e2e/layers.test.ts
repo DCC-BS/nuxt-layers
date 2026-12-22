@@ -21,6 +21,7 @@ const backend = {
     received: [] as Received[],
     readinessStatus: 200,
     echoStatus: 200,
+    tokenRequests: [] as URLSearchParams[],
 };
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -58,6 +59,18 @@ const backendServer = createServer(async (req, res) => {
         );
         return;
     }
+    if (req.url === "/tenant-1/oauth2/v2.0/token") {
+        // Stand-in for Entra's token endpoint (on-behalf-of exchange).
+        const form = new URLSearchParams(body);
+        backend.tokenRequests.push(form);
+        res.end(
+            JSON.stringify({
+                access_token: `backend-token-for-${form.get("assertion")}`,
+                expires_in: 3600,
+            }),
+        );
+        return;
+    }
     if (req.url === "/items") {
         res.end(JSON.stringify([1, 2, 3]));
         return;
@@ -77,6 +90,7 @@ beforeEach(() => {
     backend.received = [];
     backend.readinessStatus = 200;
     backend.echoStatus = 200;
+    backend.tokenRequests = [];
 });
 
 // Build-time env: same switches the apps use, pointed at this checkout.
@@ -91,6 +105,13 @@ await setup({
     env: {
         NUXT_API_URL: backendUrl,
         NUXT_PUBLIC_APP_CONFIG_APP_LIST_URL_TEMPLATE: "https://{APP_NAME}.example.test",
+        NUXT_INTEGRATION_API_KEY: "test-key",
+        NUXT_INTEGRATION_APP_URL: "https://app.example.test",
+        NUXT_INTEGRATION_CLIENT_ID: "front-id",
+        NUXT_INTEGRATION_CLIENT_SECRET: "front-secret",
+        NUXT_INTEGRATION_TENANT_ID: "tenant-1",
+        NUXT_INTEGRATION_API_CLIENT_ID: "back-id",
+        NUXT_INTEGRATION_AUTHORITY: backendUrl,
     },
 });
 
@@ -221,5 +242,93 @@ describe("feedback-control", () => {
             // 400: rejected by validation, not by a failed GitHub call.
             expect(res.status).toBe(400);
         }
+    });
+});
+
+function jwt(claims: Record<string, unknown>): string {
+    const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    return `${part({ alg: "RS256" })}.${part(claims)}.signature`;
+}
+
+async function mcp(path: string, bearer: string | undefined, method: string, params: unknown = {}) {
+    const response = await fetch(path, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    return {
+        status: response.status,
+        headers: response.headers,
+        body: (await response.json().catch(() => undefined)) as
+            | { result?: Record<string, any>; error?: unknown }
+            | undefined,
+    };
+}
+
+describe("app-integration (API key)", () => {
+    const path = "/api/integration/mcp";
+
+    it("answers 401 without the key and 405 for GET", async () => {
+        expect((await mcp(path, undefined, "tools/list")).status).toBe(401);
+        const wrong = await mcp(path, "wrong", "tools/list");
+        expect(wrong.status).toBe(401);
+        expect(wrong.headers.get("www-authenticate")).toBe("Bearer");
+        const get = await fetch(path, { headers: { Authorization: "Bearer test-key" } });
+        expect(get.status).toBe(405);
+    });
+
+    it("lists the tool with its card, reads the card and runs the tool", async () => {
+        const list = await mcp(path, "test-key", "tools/list");
+        expect(list.status).toBe(200);
+        const tool = list.body?.result?.tools[0];
+        expect(tool.name).toBe("shout");
+        expect(tool._meta.ui.resourceUri).toBe("ui://sample/sample-card");
+
+        const card = await mcp(path, "test-key", "resources/read", { uri: "ui://sample/sample-card" });
+        const content = card.body?.result?.contents[0];
+        expect(content.mimeType).toBe("text/html;profile=mcp-app");
+        expect(content.text).toContain("<title>Sample</title>");
+        expect(content._meta.ui.csp).toEqual({});
+
+        const call = await mcp(path, "test-key", "tools/call", { name: "shout", arguments: { text: "hallo" } });
+        expect(call.body?.result?.structuredContent).toEqual({
+            result: "HALLO",
+            label: "Gross",
+            lang: "de",
+            app_url: "https://app.example.test",
+        });
+        expect(JSON.parse(call.body?.result?.content[0].text)).toEqual(call.body?.result?.structuredContent);
+    });
+});
+
+describe("app-integration (user identity)", () => {
+    const path = "/api/integration/mcp-user";
+    const good = { aud: "front-id", tid: "tenant-1", exp: Math.floor(Date.now() / 1000) + 3600 };
+
+    it("rejects a token for another app with a readable reason", async () => {
+        const wrongAudience = await mcp(path, jwt({ ...good, aud: "other" }), "tools/list");
+        expect(wrongAudience.status).toBe(401);
+        expect(wrongAudience.headers.get("www-authenticate")).toBe('Bearer error="invalid_token"');
+        expect((await mcp(path, jwt({ ...good, exp: 1 }), "tools/list")).status).toBe(401);
+        expect((await mcp(path, undefined, "tools/list")).status).toBe(401);
+        expect(backend.tokenRequests).toHaveLength(0);
+    });
+
+    it("exchanges the caller's token on behalf of the user for the backend scope", async () => {
+        const token = jwt(good);
+        const call = await mcp(path, token, "tools/call", { name: "shout", arguments: { text: "x" } });
+
+        expect(call.body?.result?.structuredContent.result).toBe(`backend-token-for-${token}`);
+        expect(backend.tokenRequests).toHaveLength(1);
+        const form = backend.tokenRequests[0];
+        expect(form?.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:jwt-bearer");
+        expect(form?.get("requested_token_use")).toBe("on_behalf_of");
+        expect(form?.get("client_id")).toBe("front-id");
+        expect(form?.get("client_secret")).toBe("front-secret");
+        expect(form?.get("scope")).toBe("api://back-id/user_impersonation");
     });
 });

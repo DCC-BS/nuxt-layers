@@ -16,7 +16,7 @@ This file provides guidance for AI agents working on this Nuxt layers monorepo.
 - `mise run ci` - what CI runs: biome in every layer, `nuxt prepare` per layer, all tests
 - The e2e suite builds `tests/fixture`, an app that extends the layers from this checkout the way
   our apps do (auth + no-auth, backend_communication, health_check, logger + pino-logger,
-  dcc-app-config, feedback-control), and calls it against a stub backend.
+  dcc-app-config, feedback-control, app-integration), and calls it against a stub backend.
 - `NUXT_LAYERS_LOCAL=true` makes nested layer references (auth → backend_communication → logger)
   resolve to this checkout instead of `github:DCC-BS/nuxt-layers/...`. Apps don't set it.
 

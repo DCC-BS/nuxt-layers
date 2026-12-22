@@ -17,6 +17,7 @@ export default defineNuxtConfig({
         layer("logger"),
         layer("dcc-app-config"),
         layer("feedback-control"),
+        layer("app-integration"),
     ],
     runtimeConfig: {
         public: {
