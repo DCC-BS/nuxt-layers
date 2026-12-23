@@ -28,18 +28,18 @@ function digest(value: string): Buffer {
 }
 
 /**
- * True when `authorization` is `Bearer <apiKey>`. Both sides are hashed first so the
+ * True when `authorization` is `Bearer <expected>`. Both sides are hashed first so the
  * comparison takes the same time whatever the lengths are.
  */
 export function hasValidBearer(
     authorization: string | null | undefined,
-    apiKey: string,
+    expected: string,
 ): boolean {
     const token = bearerOf(authorization);
-    if (!apiKey || !token) {
+    if (!expected || !token) {
         return false;
     }
-    return timingSafeEqual(digest(token), digest(apiKey));
+    return timingSafeEqual(digest(token), digest(expected));
 }
 
 /**

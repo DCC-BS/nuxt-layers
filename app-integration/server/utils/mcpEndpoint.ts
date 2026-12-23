@@ -33,9 +33,9 @@ function unauthorized(event: H3Event, challenge: string, message?: string) {
     });
 }
 
-/** Accepts `Authorization: Bearer <apiKey>`. For callers that have no user identity. */
-export function requireApiKey(event: H3Event, apiKey: string): AuthInfo {
-    if (!hasValidBearer(getHeader(event, "authorization"), apiKey)) {
+/** Accepts `Authorization: Bearer <expected>`. For callers that have no user identity. */
+export function requireApiKey(event: H3Event, expected: string): AuthInfo {
+    if (!hasValidBearer(getHeader(event, "authorization"), expected)) {
         throw unauthorized(event, "Bearer");
     }
     return { token: "api-key", clientId: "api-key", scopes: [] };
