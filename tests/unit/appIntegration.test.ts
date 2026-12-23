@@ -1,5 +1,11 @@
+import { createSign, generateKeyPairSync } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildResultCard } from "../../app-integration/server/utils/mcpCard";
+import {
+    clearSigningKeyCache,
+    SigningKeysUnavailableError,
+    signatureMismatch,
+} from "../../app-integration/server/utils/mcpJwt";
 import {
     clearOboCache,
     exchangeOnBehalfOf,
@@ -177,5 +183,110 @@ describe("buildResultCard", () => {
         });
         const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
         expect(() => new Function(script)).not.toThrow();
+    });
+});
+
+describe("signatureMismatch", () => {
+    const authority = "https://login.test";
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const jwk = { ...publicKey.export({ format: "jwk" }), kid: "k1" };
+
+    function signed(claims: Record<string, unknown>, kid = "k1", key = privateKey): string {
+        const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+        const unsigned = `${part({ alg: "RS256", kid })}.${part({ tid: "t", iss: `${authority}/t/v2.0`, ...claims })}`;
+        return `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(key).toString("base64url")}`;
+    }
+    const expected = { tenantId: "t", authority, now: 1_000_000 };
+
+    beforeEach(() => {
+        clearSigningKeyCache();
+        vi.restoreAllMocks();
+    });
+
+    function serveKeys(keys: unknown[] = [jwk]) {
+        return vi
+            .spyOn(globalThis, "fetch")
+            .mockImplementation(async () => new Response(JSON.stringify({ keys })));
+    }
+
+    it("accepts a token signed by the tenant's key, and fetches the keys once", async () => {
+        const fetchMock = serveKeys();
+        await expect(signatureMismatch(signed({}), expected)).resolves.toBeUndefined();
+        await expect(signatureMismatch(signed({}), expected)).resolves.toBeUndefined();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0]?.[0]).toBe("https://login.test/t/discovery/v2.0/keys");
+    });
+
+    it("accepts the v1 issuer", async () => {
+        serveKeys();
+        const token = signed({ iss: "https://sts.windows.net/t/" });
+        await expect(signatureMismatch(token, expected)).resolves.toBeUndefined();
+    });
+
+    it("rejects a wrong signature, issuer, algorithm or key id", async () => {
+        serveKeys();
+        const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+        await expect(signatureMismatch(signed({}, "k1", other), expected)).resolves.toMatch(/signiert/);
+        await expect(signatureMismatch(signed({ iss: "https://evil.test/t/v2.0" }), expected)).resolves.toMatch(
+            /Aussteller/,
+        );
+        await expect(signatureMismatch(signed({}, "unknown"), { ...expected, now: 1_000_000 })).resolves.toMatch(
+            /signiert/,
+        );
+        const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+        const none = `${part({ alg: "none" })}.${part({ tid: "t", iss: `${authority}/t/v2.0` })}.`;
+        await expect(signatureMismatch(none, expected)).resolves.toMatch(/gültiges Token/);
+    });
+
+    it("refetches for an unknown key id, at most once a minute", async () => {
+        const fetchMock = serveKeys();
+        await signatureMismatch(signed({}), expected);
+        await signatureMismatch(signed({}, "rotated"), { ...expected, now: 1_000_000 + 1000 });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        await signatureMismatch(signed({}, "rotated"), { ...expected, now: 1_000_000 + 61_000 });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("throws when the keys cannot be fetched", async () => {
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+        await expect(signatureMismatch(signed({}), expected)).rejects.toBeInstanceOf(SigningKeysUnavailableError);
+    });
+});
+
+describe("deep link of the card", () => {
+    // The card's script is plain JS: run its deepLink function the way a host's iframe would.
+    function openUrl(appUrl: string): string {
+        const html = buildResultCard({
+            appName: "A",
+            resultField: "result",
+            waiting: "w",
+            failed: "f",
+            cancelled: "c",
+            sourceLabel: "s",
+            openLabel: "o",
+            deepLink: { text: "result", params: { lang: "lang" } },
+        });
+        const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+        const body = script.replace(/request\("ui\/initialize"[\s\S]*$/, "return { deepLink: deepLink };})();");
+        const document = { getElementById: () => ({}), documentElement: {}, body: {} };
+        const api = new Function("window", "document", `return ${body.trim()}`)(
+            { addEventListener() {}, parent: {} },
+            document,
+        );
+        return api.deepLink(appUrl, { result: "Hallo Welt", lang: "de" });
+    }
+
+    it("adds the parameters to the app URL", () => {
+        expect(openUrl("https://app.test")).toBe("https://app.test/?text=Hallo%20Welt&lang=de");
+    });
+
+    it("keeps an existing query and fragment", () => {
+        expect(openUrl("https://app.test/edit?mode=x#top")).toBe(
+            "https://app.test/edit?mode=x&text=Hallo%20Welt&lang=de#top",
+        );
+    });
+
+    it("replaces a parameter of the same name", () => {
+        expect(openUrl("https://app.test/?text=old")).toBe("https://app.test/?text=Hallo%20Welt&lang=de");
     });
 });

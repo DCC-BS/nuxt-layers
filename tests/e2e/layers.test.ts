@@ -1,3 +1,4 @@
+import { createSign, generateKeyPairSync } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -34,6 +35,9 @@ function readBody(req: IncomingMessage): Promise<string> {
     });
 }
 
+const signingKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const otherKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+
 const backendServer = createServer(async (req, res) => {
     const body = await readBody(req);
     backend.received.push({
@@ -57,6 +61,11 @@ const backendServer = createServer(async (req, res) => {
                 ? JSON.stringify({ echoed: JSON.parse(body || "null") })
                 : JSON.stringify({ errorId: "not_found", debugMessage: "no such item" }),
         );
+        return;
+    }
+    if (req.url === "/tenant-1/discovery/v2.0/keys") {
+        // Stand-in for the tenant's published signing keys.
+        res.end(JSON.stringify({ keys: [{ ...signingKey.publicKey.export({ format: "jwk" }), kid: "key-1", use: "sig" }] }));
         return;
     }
     if (req.url === "/tenant-1/oauth2/v2.0/token") {
@@ -245,9 +254,12 @@ describe("feedback-control", () => {
     });
 });
 
-function jwt(claims: Record<string, unknown>): string {
+// A token signed like Entra's: RS256, with the key id the stand-in key server publishes.
+function jwt(claims: Record<string, unknown>, key = signingKey.privateKey): string {
     const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    return `${part({ alg: "RS256" })}.${part(claims)}.signature`;
+    const unsigned = `${part({ alg: "RS256", kid: "key-1" })}.${part({ iss: `${backendUrl}/tenant-1/v2.0`, ...claims })}`;
+    const signature = createSign("RSA-SHA256").update(unsigned).sign(key).toString("base64url");
+    return `${unsigned}.${signature}`;
 }
 
 async function mcp(path: string, bearer: string | undefined, method: string, params: unknown = {}) {
@@ -272,7 +284,7 @@ async function mcp(path: string, bearer: string | undefined, method: string, par
 describe("app-integration (API key)", () => {
     const path = "/api/integration/mcp";
 
-    it("answers 401 without the key and 405 for GET", async () => {
+    it("answers 401 without the key and 405 for GET with it", async () => {
         expect((await mcp(path, undefined, "tools/list")).status).toBe(401);
         const wrong = await mcp(path, "wrong", "tools/list");
         expect(wrong.status).toBe(401);
@@ -316,6 +328,22 @@ describe("app-integration (user identity)", () => {
         expect((await mcp(path, jwt({ ...good, exp: 1 }), "tools/list")).status).toBe(401);
         expect((await mcp(path, undefined, "tools/list")).status).toBe(401);
         expect(backend.tokenRequests).toHaveLength(0);
+    });
+
+    it("rejects claims that fit but were not signed by the tenant's key", async () => {
+        const forged = await mcp(path, jwt(good, otherKey.privateKey), "tools/list");
+        expect(forged.status).toBe(401);
+        expect(forged.headers.get("www-authenticate")).toBe('Bearer error="invalid_token"');
+
+        const wrongIssuer = await mcp(path, jwt({ ...good, iss: "https://evil.example/tenant-1/v2.0" }), "tools/list");
+        expect(wrongIssuer.status).toBe(401);
+
+        const unsigned = `${jwt(good).split(".").slice(0, 2).join(".")}.`;
+        expect((await mcp(path, unsigned, "tools/list")).status).toBe(401);
+    });
+
+    it("accepts a signed token for tools/list", async () => {
+        expect((await mcp(path, jwt(good), "tools/list")).status).toBe(200);
     });
 
     it("exchanges the caller's token on behalf of the user for the backend scope", async () => {

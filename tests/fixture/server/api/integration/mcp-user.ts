@@ -6,6 +6,8 @@ export default defineMcpEndpoint({
         return requireEntraToken(event, {
             clientId: settings.clientId,
             tenantId: settings.tenantId,
+            // The e2e suite points this at its own key server; apps leave it out.
+            authority: settings.authority,
         });
     },
     createServer: (event) =>

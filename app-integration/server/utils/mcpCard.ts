@@ -155,19 +155,29 @@ export function buildResultCard(options: ResultCardOptions): string {
   }
 
   function deepLink(appUrl, data) {
-    var url = appUrl.replace(/\/+$/, "") + "/";
-    var params = [];
+    var url;
+    try { url = new URL(appUrl); } catch (e) { return appUrl; }
+    var added = {};
     var text = CONFIG.deepLink.text === "result" ? data[CONFIG.resultField]
       : CONFIG.deepLink.text === "input" ? inputText() : "";
     // Long texts do not fit a URL: open the app without one rather than with a cut-off text.
     if (text && encodeURIComponent(text).length <= 1800) {
-      params.push("text=" + encodeURIComponent(text));
+      added.text = text;
     }
     Object.keys(CONFIG.deepLink.params).forEach(function (name) {
       var value = data[CONFIG.deepLink.params[name]];
-      if (value) { params.push(name + "=" + encodeURIComponent(value)); }
+      if (value) { added[name] = value; }
     });
-    return params.length ? url + "?" + params.join("&") : url;
+    // Keep the query and the fragment the configured URL already has.
+    var parts = url.search ? url.search.slice(1).split("&") : [];
+    parts = parts.filter(function (part) {
+      return !Object.prototype.hasOwnProperty.call(added, decodeURIComponent(part.split("=")[0]));
+    });
+    Object.keys(added).forEach(function (name) {
+      parts.push(encodeURIComponent(name) + "=" + encodeURIComponent(added[name]));
+    });
+    url.search = parts.join("&");
+    return url.href;
   }
 
   function showError(message) {

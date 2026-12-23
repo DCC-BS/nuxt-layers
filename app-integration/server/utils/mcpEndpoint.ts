@@ -9,6 +9,7 @@ import {
     setResponseHeader,
     toWebRequest,
 } from "h3";
+import { SigningKeysUnavailableError, signatureMismatch } from "./mcpJwt";
 import { bearerOf, hasValidBearer, tokenMismatch } from "./mcpToken";
 
 export interface McpEndpointOptions {
@@ -41,14 +42,17 @@ export function requireApiKey(event: H3Event, apiKey: string): AuthInfo {
 }
 
 /**
- * Accepts the signed-in user's Entra access token, meant for this app's registration. The
- * claims are read without checking the signature, only to fail fast with a readable reason;
- * the token is verified by Entra when a tool exchanges it (`exchangeOnBehalfOf`).
+ * Accepts the signed-in user's Entra access token, meant for this app's registration. It
+ * must name this app as audience, come from the configured tenant, be unexpired and carry
+ * Entra's signature (checked against the tenant's published keys). A tool then exchanges it
+ * for a backend token (`exchangeOnBehalfOf`), where Entra checks it once more.
+ *
+ * 401 for a token that does not fit; 503 when Entra's keys cannot be fetched.
  */
-export function requireEntraToken(
+export async function requireEntraToken(
     event: H3Event,
-    expected: { clientId: string; tenantId: string },
-): AuthInfo {
+    expected: { clientId: string; tenantId: string; authority?: string },
+): Promise<AuthInfo> {
     const token = bearerOf(getHeader(event, "authorization"));
     if (!token) {
         throw unauthorized(event, "Bearer");
@@ -56,6 +60,26 @@ export function requireEntraToken(
     const mismatch = tokenMismatch(token, expected);
     if (mismatch) {
         throw unauthorized(event, 'Bearer error="invalid_token"', mismatch);
+    }
+    let forged: string | undefined;
+    try {
+        forged = await signatureMismatch(token, {
+            tenantId: expected.tenantId,
+            authority:
+                expected.authority || "https://login.microsoftonline.com",
+        });
+    } catch (error) {
+        if (error instanceof SigningKeysUnavailableError) {
+            throw createError({
+                statusCode: 503,
+                statusMessage: "Service Unavailable",
+                message: error.message,
+            });
+        }
+        throw error;
+    }
+    if (forged) {
+        throw unauthorized(event, 'Bearer error="invalid_token"', forged);
     }
     return { token, clientId: expected.clientId, scopes: [] };
 }

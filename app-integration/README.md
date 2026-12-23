@@ -38,6 +38,9 @@ export default defineMcpEndpoint({
 
 ```ts
 // server/utils/integration/server.ts
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
 export function createIntegrationServer(context: {
     appUrl: string;
 }): McpServer {
@@ -84,16 +87,18 @@ The third file is the app's own page that reads the link the card opens (`?text=
 
 ## Who is calling
 
-| Mode          | Use when                                | Endpoint code                                                                                                                                    | Settings                                                                       |
-| ------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| API key       | the app needs no user identity          | `requireApiKey(event, key)`                                                                                                                      | `NUXT_INTEGRATION_API_KEY`                                                     |
-| User identity | the backend must see the signed-in user | `requireEntraToken(event, { clientId, tenantId })`, then `exchangeOnBehalfOf(extra.authInfo.token, oboConfigOf(event, "Meine App"))` in the tool | `NUXT_INTEGRATION_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT_ID`, `_API_CLIENT_ID` |
+| Mode          | Use when                                | Endpoint code                                                                                                                                          | Settings                                                                       |
+| ------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| API key       | the app needs no user identity          | `requireApiKey(event, key)`                                                                                                                            | `NUXT_INTEGRATION_API_KEY`                                                     |
+| User identity | the backend must see the signed-in user | `await requireEntraToken(event, { clientId, tenantId })`, then `exchangeOnBehalfOf(extra.authInfo.token, oboConfigOf(event, "Meine App"))` in the tool | `NUXT_INTEGRATION_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT_ID`, `_API_CLIENT_ID` |
 
-`requireEntraToken` reads the token's claims without checking the signature, only to answer 401 with a readable reason
-(wrong audience, tenant or expired). Entra verifies the token when it is exchanged. Exchanged tokens are cached per
-caller token until a minute before they expire.
+`requireEntraToken` accepts a token only if it names this app as audience, comes from the configured tenant, has not
+expired and carries Entra's RS256 signature (checked against the tenant's published keys, cached for six hours). It
+answers 401 with a readable reason otherwise, and 503 when the keys cannot be fetched. The exchange then makes Entra
+check the token once more. Exchanged tokens are cached per caller token until a minute before they expire.
 
-An endpoint answers 404 while `enabled` is false, 401 without a valid caller, 405 for anything but POST.
+An endpoint answers 404 while `enabled` is false. For an enabled endpoint it answers 401 without a valid caller, and
+405 to a valid caller who does not use POST: the caller is checked first, so an anonymous GET gets 401.
 
 ## Runtime config
 
