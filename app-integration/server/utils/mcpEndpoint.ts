@@ -81,6 +81,11 @@ export async function requireEntraToken(
     if (forged) {
         throw unauthorized(event, 'Bearer error="invalid_token"', forged);
     }
+    // The key lookup may have taken a while: a token that ran out meanwhile does not pass.
+    const lapsed = tokenMismatch(token, expected);
+    if (lapsed) {
+        throw unauthorized(event, 'Bearer error="invalid_token"', lapsed);
+    }
     return { token, clientId: expected.clientId, scopes: [] };
 }
 

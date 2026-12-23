@@ -181,7 +181,7 @@ describe("buildResultCard", () => {
             headlineScript: 'function headline(data) { return data.label; }',
             deepLink: { text: "input", params: { target: "target_language" } },
         });
-        const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+        const script = /<script>([\s\S]*)<\/script>/i.exec(html)?.[1] ?? "";
         expect(() => new Function(script)).not.toThrow();
     });
 });
@@ -247,6 +247,40 @@ describe("signatureMismatch", () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it("treats an unusable key list as unavailable and does not cache it", async () => {
+        for (const body of [{}, { keys: "x" }, { keys: [] }, null]) {
+            clearSigningKeyCache();
+            vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify(body)));
+            await expect(signatureMismatch(signed({}), expected)).rejects.toBeInstanceOf(SigningKeysUnavailableError);
+        }
+        // the next request fetches again and succeeds
+        serveKeys();
+        await expect(signatureMismatch(signed({}), expected)).resolves.toBeUndefined();
+    });
+
+    it("lets concurrent requests share one fetch", async () => {
+        const fetchMock = serveKeys();
+        const results = await Promise.all([
+            signatureMismatch(signed({}), expected),
+            signatureMismatch(signed({}), expected),
+            signatureMismatch(signed({}, "unknown"), expected),
+        ]);
+        expect(results.map((r) => r === undefined)).toEqual([true, true, false]);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps working with the known keys when a refetch fails", async () => {
+        serveKeys();
+        await signatureMismatch(signed({}), expected);
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+        await expect(
+            signatureMismatch(signed({}, "rotated"), { ...expected, now: 1_000_000 + 61_000 }),
+        ).rejects.toBeInstanceOf(SigningKeysUnavailableError);
+        await expect(
+            signatureMismatch(signed({}), { ...expected, now: 1_000_000 + 62_000 }),
+        ).resolves.toBeUndefined();
+    });
+
     it("throws when the keys cannot be fetched", async () => {
         vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
         await expect(signatureMismatch(signed({}), expected)).rejects.toBeInstanceOf(SigningKeysUnavailableError);
@@ -266,7 +300,7 @@ describe("deep link of the card", () => {
             openLabel: "o",
             deepLink: { text: "result", params: { lang: "lang" } },
         });
-        const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+        const script = /<script>([\s\S]*)<\/script>/i.exec(html)?.[1] ?? "";
         const body = script.replace(/request\("ui\/initialize"[\s\S]*$/, "return { deepLink: deepLink };})();");
         const document = { getElementById: () => ({}), documentElement: {}, body: {} };
         const api = new Function("window", "document", `return ${body.trim()}`)(

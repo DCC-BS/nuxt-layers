@@ -16,9 +16,14 @@ interface Jwk {
     e?: string;
 }
 
-interface KeySet {
-    keys: Map<string, KeyObject>;
+interface KeyState {
+    keys?: Map<string, KeyObject>;
+    /** When `keys` was fetched. */
     fetchedAt: number;
+    /** When a fetch last started, successful or not: the refetch limit counts from here. */
+    lastAttempt: number;
+    /** A fetch in progress, shared by every request that needs one. */
+    pending?: Promise<Map<string, KeyObject>>;
 }
 
 /** A key set is refreshed after this long, or when a token names a key it does not have. */
@@ -26,41 +31,72 @@ const KEY_SET_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 /** A token with an unknown `kid` triggers at most one refetch per this long: no hammering from forged tokens. */
 const REFETCH_MIN_INTERVAL_MS = 60_000;
 const FETCH_TIMEOUT_MS = 5000;
-const keySets = new Map<string, KeySet>();
+const keyStates = new Map<string, KeyState>();
 
 /** For tests. */
 export function clearSigningKeyCache(): void {
-    keySets.clear();
+    keyStates.clear();
 }
 
-async function fetchKeySet(url: string, now: number): Promise<KeySet> {
-    let jwks: { keys?: Jwk[] };
+/** Fetches and imports the tenant's RSA keys; anything unusable is "unavailable", never an empty set. */
+async function loadKeys(url: string): Promise<Map<string, KeyObject>> {
+    const keys = new Map<string, KeyObject>();
     try {
         const response = await fetch(url, {
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
         if (!response.ok) {
-            throw new SigningKeysUnavailableError();
+            throw new Error(`status ${response.status}`);
         }
-        jwks = (await response.json()) as { keys?: Jwk[] };
+        const jwks = (await response.json()) as { keys?: unknown };
+        if (!Array.isArray(jwks?.keys)) {
+            throw new Error("no key list");
+        }
+        for (const jwk of jwks.keys as Jwk[]) {
+            if (jwk?.kty === "RSA" && jwk.kid && jwk.n && jwk.e) {
+                try {
+                    keys.set(
+                        jwk.kid,
+                        createPublicKey({
+                            key: { kty: "RSA", n: jwk.n, e: jwk.e },
+                            format: "jwk",
+                        }),
+                    );
+                } catch {
+                    // one malformed key does not take the others down
+                }
+            }
+        }
     } catch {
         throw new SigningKeysUnavailableError();
     }
-    const keys = new Map<string, KeyObject>();
-    for (const jwk of jwks.keys ?? []) {
-        if (jwk.kty === "RSA" && jwk.kid && jwk.n && jwk.e) {
-            keys.set(
-                jwk.kid,
-                createPublicKey({
-                    key: { kty: "RSA", n: jwk.n, e: jwk.e },
-                    format: "jwk",
-                }),
-            );
-        }
+    if (keys.size === 0) {
+        throw new SigningKeysUnavailableError();
     }
-    const keySet = { keys, fetchedAt: now };
-    keySets.set(url, keySet);
-    return keySet;
+    return keys;
+}
+
+/** Starts a fetch, or joins the one in progress. A failed fetch leaves the old keys in place. */
+function refresh(
+    url: string,
+    state: KeyState,
+    now: number,
+): Promise<Map<string, KeyObject>> {
+    if (state.pending) {
+        return state.pending;
+    }
+    state.lastAttempt = now;
+    const pending = loadKeys(url)
+        .then((keys) => {
+            state.keys = keys;
+            state.fetchedAt = now;
+            return keys;
+        })
+        .finally(() => {
+            state.pending = undefined;
+        });
+    state.pending = pending;
+    return pending;
 }
 
 async function signingKey(
@@ -68,16 +104,19 @@ async function signingKey(
     kid: string,
     now: number,
 ): Promise<KeyObject | undefined> {
-    let keySet = keySets.get(url);
-    if (!keySet || now - keySet.fetchedAt > KEY_SET_MAX_AGE_MS) {
-        keySet = await fetchKeySet(url, now);
+    let state = keyStates.get(url);
+    if (!state) {
+        state = { fetchedAt: 0, lastAttempt: 0 };
+        keyStates.set(url, state);
     }
-    const known = keySet.keys.get(kid);
-    if (known || now - keySet.fetchedAt < REFETCH_MIN_INTERVAL_MS) {
+    const stale = !state.keys || now - state.fetchedAt > KEY_SET_MAX_AGE_MS;
+    const keys = stale ? await refresh(url, state, now) : state.keys;
+    const known = keys?.get(kid);
+    if (known || now - state.lastAttempt < REFETCH_MIN_INTERVAL_MS) {
         return known;
     }
     // Entra rotates keys: a kid we do not know may be a new one.
-    return (await fetchKeySet(url, now)).keys.get(kid);
+    return (await refresh(url, state, now)).get(kid);
 }
 
 export interface SignatureExpectation {

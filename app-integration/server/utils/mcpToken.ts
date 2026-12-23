@@ -1,4 +1,9 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import {
+    createHash,
+    createHmac,
+    randomBytes,
+    timingSafeEqual,
+} from "node:crypto";
 
 export interface TokenClaims {
     aud?: string;
@@ -14,8 +19,12 @@ export function bearerOf(
     return match?.[1];
 }
 
+// Keyed with a per-process secret: the digests are only for a constant-time comparison and
+// never leave this process (this is not password storage).
+const compareKey = randomBytes(32);
+
 function digest(value: string): Buffer {
-    return createHash("sha256").update(value).digest();
+    return createHmac("sha256", compareKey).update(value).digest();
 }
 
 /**
